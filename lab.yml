@@ -1,0 +1,20 @@
+# Lab for multicast-lan-attacks: one IOSv/IOS-XE access switch in your own
+# lab, deliberately left in default state, plus a harmless multicast feed.
+#
+# One-shot (from this directory):
+#   # 1. boot the switch image in your emulator (CML/GNS3/EVE-NG -- not docker,
+#   #      the data plane is the point) and paste the baseline config:
+#   #      one trunk, two access VLANs, NO bpduguard/port-security/DAI
+#   # 2. generate the feed (from any Linux box in the same VLAN):
+#   #      vlc --intf dummy --sout '#rtp{sdp=rtsp://:8554/}' sample.mp4
+#   #      # or: ffmpeg -re -i sample.mp4 -f rtp rtp://239.10.1.15:5004
+#   # 3. join it from a second host with a forged IGMP join (scapy, lab only):
+#   #      scapy: send(IP(dst='239.10.1.15')/IGMP(type=0x16, gaddr='239.10.1.15'))
+#   # 4. sweep the discipline from the switch export:
+#   python3 ../v5-poc/multicast-lan-attacks-poc.py access-sw.conf
+#
+# Expected: the join succeeds and VLC decodes the feed from the wrong VLAN
+# (finding); the POC lists the missing enforcement features. Then apply the
+# stack -- bpduguard, port-security, DAI + dhcp snooping, nonegotiate,
+# snooping querier, per-port group limit -- re-run, expect 0 failures. The
+# same sweep is the quarterly re-validation the playbook asks for.
