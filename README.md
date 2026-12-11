@@ -2,20 +2,18 @@
 
 One third of a VLAN's traffic on demo days: an unencrypted financial market-data multicast that had been flowing for years to every access VLAN that owned a single subscribed receiver. Nobody owned it. Nothing was logged. The trading-data vendor considered it a feature. It was never in the data-flow inventory because it never touched a server, a share, or a login -- it was only ever Ethernet frames, and every control the client owned was built for something with a protocol above layer 4. Layer 2 is the layer everyone assumes and nobody tests, and my thesis after years of internal engagements: enterprise LANs are only as segmented as their switches' data-plane enforcement, and the control-plane protocols that make Ethernet usable -- spanning tree, IGMP snooping, DHCP, ARP -- were designed for cooperative networks. Attackers are not cooperative. Multicast is the part of that surface with the least governance and the least telemetry, which is why it gets top billing here rather than a footnote under spanning tree.
 
-I call the underlying accounting problem cooperative protocol debt: every L2 control protocol assumed all speakers behave, so each one quietly took out a loan against future hostility. STP borrowed "nobody sends superior BPDUs." IGMP borrowed "everyone who joins is entitled." DHCP borrowed "one server per segment." ARP borrowed "replies are honest." The interest on those loans compounds on your access layer, and it is paid in exactly two currencies: interception and flooding. When I score an access layer, I am really measuring how much of that debt has been refinanced with enforcement features -- and the answer is usually "almost none of it."
+I call the underlying accounting problem cooperative protocol debt: every L2 control protocol assumed all speakers behave, so each one quietly took out a loan against future hostility. When I score an access layer, I am really measuring how much of that debt has been refinanced with enforcement features -- and the answer is usually "almost none of it."
 
 ## Spanning tree as an election any attached host can join
 
-STP exists to prevent loops by electing a root bridge, and classic STP (IEEE 802.1D) and RSTP (802.1w) carry no authentication whatsoever. BPDUs are link-local frames to the reserved multicast address 01:80:c2:00:00:00, never forwarded by compliant switches, and never signed. The root is simply whoever advertises the lowest bridge ID (priority concatenated with MAC), so a laptop sending superior BPDUs with priority 0 wins an election no human voted in. Root bridge control means topology control: traffic re-converges through or around the attacker's host, and interception or selective blackholing becomes a configuration exercise.
-
+STP exists to prevent loops by electing a root bridge, and classic STP (IEEE 802.1D) and RSTP (802.1w) carry no authentication whatsoever. BPDUs are link-local frames to the reserved multicast address 01:80:c2:00:00:00, never forwarded by compliant switches, and never signed. The root is simply whoever advertises the lowest bridge ID (priority concatenated with MAC), so a laptop sending superior BPDUs with priority 0 wins an election no human voted in. 
 The defenses are decades old -- BPDU Guard on access ports, root guard on designated uplinks -- and my assessments keep finding them absent on ports that were "temporary": conference rooms, labs, printer drops, the wireless AP uplink someone installed on a Tuesday. The variant that stings even protected networks is different: a topology change itself is the attack. A repeated TCN flushes CAM entries across the broadcast domain, forcing unicast flooding -- traffic delivered to every port in the VLAN -- which is simultaneously a bandwidth lever and a passive capture opportunity. Even where root protection is deployed, an authenticated host can degrade the LAN toward hub behavior.
 
 ## IGMP snooping trusts the report, not the receiver
 
 Multicast is the LAN's least-governed traffic class. IGMP snooping constrains multicast forwarding to ports with interested receivers, but the trust model is the problem: it believes IGMP membership reports, and any host can forge them.
 
-The wire detail matters. An IGMPv2 join is a Membership Report, type field 0x16, sent to the group address itself; an IGMPv3 report is type 0x22 sent to 224.0.0.22, carrying group records that name exactly what the host wants. Nothing in that packet authenticates the sender or authorizes the group. A host on any VLAN with a snooping switch can therefore join an internal IPTV feed, a market-data stream, a video-distribution channel, or multicast routing control traffic -- or flood the snooping table with thousands of joins and exhaust the forwarding entries themselves.
-
+The wire detail matters. An IGMPv2 join is a Membership Report, type field 0x16, sent to the group address itself; an IGMPv3 report is type 0x22 sent to 224.0.0.22, carrying group records that name exactly what the host wants. Nothing in that packet authenticates the sender or authorizes the group. 
 Where snooping is off, or on but with no querier (the switch never issues General Query type 0x11 packets to 224.0.0.1, so membership tables age out and never form), multicast behaves like broadcast and every stream replicates to every port. Multicast forwarding decisions are made per-group, not per-VLAN policy, and per-group policy is almost never written down anywhere in the estate. Who can name the active querier for each VLAN? On most networks, nobody.
 
 ## Multicast quietly crosses the VLAN walls you built
@@ -38,7 +36,7 @@ If the stream is unencrypted (most internal IPTV is), the join IS the exfiltrati
 
 Walk the tree the way I actually walk it on day one of an internal. First fork: sample passively or join actively. Passive sniffing of 224.0.0.22 traffic tells you which groups exist but only for groups currently flowing on your segment -- it misses everything the snooping tables are already pruning away from you, which is precisely the interesting set. The wrong turn is staying passive because it feels safe: you conclude "no multicast on this VLAN" when the truth is "no multicast reaches this VLAN, unauthenticated, yet." The right move is one forged IGMPv2 join to a group observed elsewhere in the estate, then re-sniff. One packet, and the switch either delivers the feed (finding) or stays silent (segmentation working -- also data).
 
-Second fork: after the join succeeds, escalate to volume or stop. The tempting option is a scripted loop over the 239.0.0.0/8 range at 50 joins per second. That is the wrong turn, for two reasons. Snooping tables on access switches commonly hold a few thousand entries; a sweep at that rate can evict legitimate receivers' state and turn your quiet test into an outage with your source MAC on it. And each join is a forge the switch counts: mcast snooping violation logs and storm-control traps are exactly the telemetry a mature SOC ships. One join proves the trust model is broken. Five thousand joins prove you are careless.
+Second fork: after the join succeeds, escalate to volume or stop. The tempting option is a scripted loop over the 239.0.0.0/8 range at 50 joins per second. That is the wrong turn, for two reasons. And each join is a forge the switch counts: mcast snooping violation logs and storm-control traps are exactly the telemetry a mature SOC ships. One join proves the trust model is broken. Five thousand joins prove you are careless.
 
 Third fork: interception or not. If the stream decodes to anything sensitive -- market data, internal video, telemetry feeds -- capture a bounded sample (seconds, not minutes), hash it into the evidence file, and stop. Sitting on a tapped feed for hours adds detection surface without adding report value.
 
@@ -48,7 +46,7 @@ Numbers make this concrete. A single 8 Mbps IPTV stream captured for one hour is
 
 ## One mitigation set covers the whole L2 abuse stack
 
-The same trust model produces the classic LAN attack set, and they belong together because the mitigations form a single stack: MAC flooding to exhaust CAM tables (port-security with a sane maximum-MAC count); ARP spoofing for on-path interception (Dynamic ARP Inspection fed by DHCP snooping bindings); rogue DHCP (DHCP snooping with trusted-port discipline); VLAN hopping in the DTP-negotiation variant (disable DTP, force access mode) and the double-tagging variant that only works with native-VLAN mismatches. Yersinia wraps most of these into one attacker tool -- STP, DTP, DHCP, CDP, VTP, HSRP modules -- convenient for the tester and inconvenient for the defender, because one misconfigured port class exposes all of it. The hardening block I hand clients is short:
+Yersinia wraps most of these into one attacker tool -- STP, DTP, DHCP, CDP, VTP, HSRP modules -- convenient for the tester and inconvenient for the defender, because one misconfigured port class exposes all of it. The hardening block I hand clients is short:
 
 ```
     interface range GigabitEthernet1/0/1-48
@@ -109,11 +107,29 @@ The tier model keeps the assessment proportionate. Tier one, the opportunistic i
 
 ## Detection engineering: from switch counters to working alerts
 
-The telemetry exists; the problem is that it arrives at devices nobody pipes anywhere. Build the pipeline concretely. Source: access-layer switches, not core -- that is where BPDU guards, port-security, DAI drops, and snooping rate limits fire. Transport: syslog over TLS, plus SNMP traps for storm-control events. Parse: normalize the mnemonics (`%SPANTREE-2-BLOCK_BPDUGUARD`, `%PORT_SECURITY-2-PSECURE_VIOLATION`, `%SW_DAI-5-DHCP_SNOOPING_DENY`) into event classes with port, MAC, and VLAN as fields -- raw-message matching breaks at the first software upgrade. Detect: three rules carry most of the value. Any BPDU-guard or root-guard trip (expected volume in a hardened estate is zero, so one event is an incident). DAI drop rate per port per five minutes, which catches tooling even when the binding table blocked it. And the multicast-specific rule: delta on snooping-table group count per port -- a workstation going from zero to twenty groups in a minute is running a join sweep, and this is the only signal that fires for the quietest attack in the repo. Tune against a baseline week, because IP telephony legitimately multicasts for paging, then test the chain by injecting on a lab port: an alert path that has never fired on a real BPDU is decoration.
+The telemetry exists; the problem is that it arrives at devices nobody pipes anywhere. Build the pipeline concretely. Source: access-layer switches, not core -- that is where BPDU guards, port-security, DAI drops, and snooping rate limits fire. Transport: syslog over TLS, plus SNMP traps for storm-control events. Detect: three rules carry most of the value. Any BPDU-guard or root-guard trip (expected volume in a hardened estate is zero, so one event is an incident). DAI drop rate per port per five minutes, which catches tooling even when the binding table blocked it. And the multicast-specific rule: delta on snooping-table group count per port -- a workstation going from zero to twenty groups in a minute is running a join sweep, and this is the only signal that fires for the quietest attack in the repo. Tune against a baseline week, because IP telephony legitimately multicasts for paging, then test the chain by injecting on a lab port: an alert path that has never fired on a real BPDU is decoration.
 
 ## What I would hunt next
 
 Three continuations, sequenced by yield. First, the querier and group inventory: sample uplinks for PIM and IGMP traffic for an hour, list the groups flowing estate-wide, then from one test port per major VLAN attempt a single join per group and record which walls leak. That groups-by-VLANs matrix with entitlement results is the deliverable that changes how clients think about multicast. Second, the rest of the L2 debt stack: DAI coverage, DHCP snooping trust discipline, native-VLAN consistency, and DTP state are one `show` command away per switch, and a config-diff sweep usually finds the floor where someone's exceptions became the standard. Third, the wireless bridging path: verify with a test client whether the guest SSID is anchored to a dead-end VLAN or whether mDNS, multicast, or a flat trunk connects it to the corporate floor. Each item replaces an assumption -- "multicast is internal-only," "the standard is enforced," "guest is isolated" -- with a measurement. After that, the frontier is operational: scheduled purple-team drills so the access layer is re-proven quarterly instead of rediscovered during the next incident.
+
+## Proof of concept
+
+`v5-poc/multicast-lan-attacks-poc.py` is the access-layer discipline sweep as code: it reads a switch-config export and flags the missing enforcement that makes the cooperative-protocol debt payable -- BPDU guard, port-security, DTP state, DHCP snooping, DAI -- and the multicast querier inventory gap. On the selftest fixture it exits 1 with:
+
+```
+[NO-BPDUGUARD] Gi1/0/17 (access, vlan 10) -- any host can win the root election
+[NO-PORTSEC]   Gi1/0/17 -- CAM flood fills the table in ~0.16 s
+[DTP-AUTO]     Gi1/0/17 -- trunk negotiation open (VLAN hopping variant)
+[NO-QUERIER]   vlan 10 carries multicast groups but no querier is configured
+verdict: 4 of 5 enforcement checks failed on 2 access port(s)
+```
+
+Point it at a real `show running-config` from every access switch and the sweep is the quarterly re-validation the playbook asks for.
+
+## The lab
+
+`v5-lab/multicast-lan-attacks-lab.yml` is one deliberately default-state access switch in CML/GNS3 plus an RTP feed on 239.10.1.15 and a scapy one-packet IGMP join. The join crosses the VLAN wall and VLC decodes; then apply the mitigation stack, re-run the sweep, expect zero failures.
 
 ---
 
